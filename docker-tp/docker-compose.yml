@@ -1,0 +1,93 @@
+version: "3.9"
+
+
+
+services:
+  traefik:
+    image: traefik:v3.0
+    container_name: traefik
+    command:
+      - --configFile=/etc/traefik/traefik.yml
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./traefik/traefik.yml:/etc/traefik/traefik.yml:ro
+      - ./traefik/dynamic.yml:/etc/traefik/dynamic.yml:ro
+      - ./traefik/certs:/certs:ro
+    networks:
+      - secure_front
+  
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    container_name: cadvisor
+    privileged: true
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - monitoring_net
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    container_name: prometheus
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    networks:
+      - monitoring_net
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    container_name: grafana
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin123
+    networks:
+      - monitoring_net
+      - secure_front
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=secure_front"
+      - "traefik.http.routers.grafana.rule=Host(`monitoring.localhost`)"
+      - "traefik.http.routers.grafana.entrypoints=websecure"
+      - "traefik.http.routers.grafana.tls=true"
+      - "traefik.http.services.grafana.loadbalancer.server.port=3000"
+
+  registry:
+    image: registry:2
+    container_name: docker_registry
+    environment:
+      - REGISTRY_HTTP_ADDR=0.0.0.0:5000
+    ports:
+      - "127.0.0.1:5001:5000"
+    networks:
+      - secure_back
+
+  app:
+    image: host.docker.internal:5001/app:latest
+    container_name: flask_app
+    cap_add: 
+      - NET_ADMIN
+    networks:
+      - secure_back
+      - secure_front
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.app.rule=Host(`app.localhost`)"
+      - "traefik.http.routers.app.entrypoints=websecure"
+      - "traefik.http.routers.app.tls=true"
+      - "traefik.http.services.app.loadbalancer.server.port=8000"
+      - "traefik.http.routers.app.tls.certresolver=myresolver"
+      - "traefik.docker.network=secure_front"
+
+networks:
+  secure_front:
+    name: secure_front
+  secure_back:
+    name: secure_back
+  monitoring_net:
+    name: monitoring_net
